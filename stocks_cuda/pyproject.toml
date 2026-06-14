@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stocks-cuda"
+version = "0.1.0"
+description = "GPU-accelerated stock price analysis library with optional CUDA acceleration"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Copilot" }]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "yfinance>=0.2.40",
+    "typer>=0.12",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+gpu-cuda12 = ["cupy-cuda12x>=13.2"]
+gpu-cuda11 = ["cupy-cuda11x>=13.2"]
+
+[project.scripts]
+stocks-cuda = "stocks_cuda.cli:app"
+stocks-cuda-batch = "stocks_cuda.index_batch:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
