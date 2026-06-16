@@ -1,4 +1,5 @@
 from .aggregator import NewsAggregator
+from .sentiment import SentimentResult, analyze_sentiment, analyze_sentiment_batch
 from .source import (
     BUILTIN_SOURCES,
     FinvizRssSource,
@@ -16,4 +17,7 @@ __all__ = [
     "FinvizRssSource",
     "BUILTIN_SOURCES",
     "NewsAggregator",
+    "SentimentResult",
+    "analyze_sentiment",
+    "analyze_sentiment_batch",
 ]

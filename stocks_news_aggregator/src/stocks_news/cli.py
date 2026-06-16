@@ -9,7 +9,8 @@ from rich.console import Console
 from rich.table import Table
 
 from .aggregator import NewsAggregator
-from .source import BUILTIN_SOURCES
+from .sentiment import SentimentResult, analyze_sentiment_batch
+from .source import BUILTIN_SOURCES, NewsItem
 
 app = typer.Typer(help="Subclassable news aggregator for stock indices and symbols")
 console = Console()
@@ -123,6 +124,123 @@ def list_sources() -> None:
         table.add_column
         table.add_row(name, cls.__name__)
     console.print(table)
+
+
+_SENTIMENT_STYLE = {
+    "very_bullish":  "bold green",
+    "bullish":       "green",
+    "neutral":       "dim",
+    "bearish":       "red",
+    "very_bearish":  "bold red",
+}
+
+
+@app.command("sentiment")
+def sentiment(
+    symbols: Optional[str] = typer.Option(None, "--symbols", help="Comma-separated symbols, e.g. AAPL,MSFT,PSEI"),
+    symbols_file: Optional[Path] = typer.Option(None, "--symbols-file", help="Path to symbols file (text or JSON)"),
+    sources: str = typer.Option(
+        "yahoo_rss,google_rss",
+        "--sources",
+        help=f"Comma-separated sources. Available: {','.join(BUILTIN_SOURCES.keys())}",
+    ),
+    max_items: int = typer.Option(10, "--max-items", help="Max items to analyse per symbol"),
+    timeout: int = typer.Option(15, "--timeout", help="HTTP timeout in seconds"),
+    model: str = typer.Option("gpt-4o-mini", "--model", help="OpenAI model to use"),
+    out_json: Optional[Path] = typer.Option(None, "--out-json", help="Save sentiment results to JSON file"),
+) -> None:
+    """Fetch news headlines and score reader sentiment via OpenAI."""
+    import os
+
+    """
+    if not os.environ.get("OPENAI_API_KEY"):
+        console.print("[bold red]Error:[/bold red] OPENAI_API_KEY environment variable is not set.")
+        raise typer.Exit(code=1)
+    """
+
+    from openai import OpenAI
+    client = OpenAI(base_url="http://127.0.0.1:1234/v1", api_key="test")
+
+    aggregator = _build_aggregator(
+        symbols=symbols,
+        symbols_file=symbols_file,
+        sources=sources,
+        max_items=max_items,
+        timeout=timeout,
+    )
+
+    with console.status("Fetching news..."):
+        result = aggregator.run()
+
+    if not result["items"]:
+        console.print("No news items found.")
+        raise typer.Exit()
+
+    # Rebuild NewsItem objects from the serialised dicts
+    news_items: List[NewsItem] = [
+        NewsItem(
+            title=d["title"],
+            url=d["url"],
+            summary=d.get("summary", ""),
+            published=d.get("published", ""),
+            source_name=d["source"],
+            symbol=d["symbol"],
+            extra=d.get("extra", {}),
+        )
+        for d in result["items"]
+    ]
+
+    with console.status(f"Analysing sentiment for {len(news_items)} items via {model}..."):
+        sentiments: List[SentimentResult] = analyze_sentiment_batch(
+            news_items, client=client, model=model
+        )
+
+    # Display table
+    table = Table(title="Reader Sentiment Analysis", show_lines=True)
+    table.add_column("Symbol", style="cyan", no_wrap=True)
+    table.add_column("Sentiment", no_wrap=True)
+    table.add_column("Conf", justify="right", no_wrap=True)
+    table.add_column("Weight", justify="right", no_wrap=True)
+    table.add_column("Published", no_wrap=True)
+    table.add_column("Title")
+    table.add_column("Reasoning")
+
+    for sr in sentiments:
+        style = _SENTIMENT_STYLE.get(sr.sentiment, "")
+        table.add_row(
+            sr.symbol,
+            f"[{style}]{sr.sentiment}[/{style}]",
+            f"{sr.confidence:.0%}",
+            f"{sr.recency_weight:.2f}",
+            sr.published or "",
+            sr.title,
+            sr.reasoning,
+        )
+
+    console.print(table)
+
+    # Token usage summary
+    total_tokens = sum(sr.usage.get("total_tokens", 0) for sr in sentiments)
+    console.print(f"Total tokens used: [bold]{total_tokens}[/bold]")
+
+    if out_json is not None:
+        data = [
+            {
+                "symbol": sr.symbol,
+                "title": sr.title,
+                "url": sr.url,
+                "published": sr.published,
+                "sentiment": sr.sentiment,
+                "confidence": sr.confidence,
+                "recency_weight": sr.recency_weight,
+                "reasoning": sr.reasoning,
+                "usage": sr.usage,
+            }
+            for sr in sentiments
+        ]
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        console.print(f"Saved to: {out_json}")
 
 
 if __name__ == "__main__":
